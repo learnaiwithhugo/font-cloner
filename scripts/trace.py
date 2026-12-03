@@ -42,6 +42,7 @@ def trace_native(bit, alphamax, opttol, turd):
 
 def trace_python(bit, alphamax, opttol, turd):
     import potrace
+    bit = ~bit                                          # potracer inverts its input (it expects dark ink on white)
     try:
         path = potrace.Bitmap(bit).trace(turdsize=turd, alphamax=alphamax, opticurve=True, opttolerance=opttol)
     except (ValueError, ZeroDivisionError):

@@ -24,7 +24,9 @@ jobs:
       - name: Get the real Lora to compare against
         run: python scripts/fontcloner.py check_free "Lora" --download out/real
       - name: Clone Regular and Italic
-        run: python scripts/fontcloner.py clone tests/page.html --family "Lora" --name "Test Serif" --out out/clone --weights 400 --styles normal,italic
+        run: |
+          python scripts/fontcloner.py clone tests/page.html --family "Lora" --name "Test Serif" --out out/clone --weights 400 --styles normal,italic | tee clone.log
+          if grep -q "LOW MATCH" clone.log; then echo "::error::the clone is not a close match"; exit 1; fi
       - name: Compare with the real file
         run: |
           REAL=$(python -c "import glob; print((glob.glob('out/real/Lora[[]wght[]].ttf') + glob.glob('out/real/Lora-400-normal.ttf'))[0])")
