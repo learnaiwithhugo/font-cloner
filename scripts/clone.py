@@ -14,6 +14,11 @@ Folder layout written:
 import argparse, os, shlex, subprocess, sys
 from common import style_name, read_json
 
+SWITCH = 6
+
+def switch_to_screenshots(reason):
+    print('\nSWITCH TO SCREENSHOTS: %s' % reason, flush=True); sys.exit(SWITCH)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 def run(script, *args):
@@ -35,8 +40,11 @@ def main():
     for (w, st), tag in zip(combos, tags):
         work, proof = os.path.join(a.out, 'work', tag), os.path.join(a.out, 'proof', tag)
         extra = ['--size', a.size] if a.size else []
-        if run('capture', a.url, '--family', a.family, '--weight', str(w), '--style', st, '--chars', a.chars,
-               '--mode', a.mode, '--out', work, *extra):
+        rc = run('capture', a.url, '--family', a.family, '--weight', str(w), '--style', st, '--chars', a.chars,
+                 '--mode', a.mode, '--out', work, *extra)
+        if rc == SWITCH:
+            switch_to_screenshots('the website route failed for %s (see above). Nothing was built from it.' % tag)
+        if rc:
             skipped.append('%s (capture refused or failed, see above)' % tag); continue
         if run('trace', work) or run('build', work, '--name', a.name, '--out', fonts):
             skipped.append('%s (trace/build failed)' % tag); continue

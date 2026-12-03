@@ -1,5 +1,6 @@
 """Fallback when there is no website: clone from screenshots / images of the font.
 
+  fontcloner images_route check <images, a folder, or config.json>   (always first: is each image good enough?)
   fontcloner images_route capture <config.json> --out <capture-dir>
   fontcloner images_route overlay <capture-dir> <font.otf> --out <proof-dir>
 
@@ -385,14 +386,181 @@ def overlay(cap, font_path, out):
     print('Note: this re-sets the same letters, so it cannot catch a wrongly assigned letter. glyph-sheet.png can.')
     write_json(os.path.join(out, 'overlay.json'), rows)
 
+
+# ---------- checking screenshots before anything is cloned ----------
+
+NEEDED = set('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789')
+IMG_EXT = ('.png', '.jpg', '.jpeg', '.webp', '.bmp', '.tif', '.tiff', '.gif', '.heic')
+
+def text_lines(g, keep, st):
+    """rows of text: shapes grouped by vertical overlap (accents and i-dots join the line below them)"""
+    spans = sorted((st[k][1], st[k][1] + st[k][3]) for k in keep)
+    lines = []
+    for y0, y1 in spans:
+        if lines and y0 < lines[-1][1] - 0.25 * (lines[-1][1] - lines[-1][0]):
+            lines[-1][1] = max(lines[-1][1], y1)
+        elif lines and (y1 - y0) < 0.35 * (lines[-1][1] - lines[-1][0]) and y1 <= lines[-1][0] + 2:
+            continue
+        else:
+            lines.append([y0, y1])
+    # a band much thinner than the tallest one sitting right above or below it is a mark (accent, dot), not a line
+    big = max((b - a) for a, b in lines) if lines else 0
+    return [l for l in lines if (l[1] - l[0]) > 0.4 * big]
+
+def edge_width(g):
+    """average width in px of the soft edge between ink and background (bigger = blurrier)"""
+    gx = cv2.Sobel(g.astype(np.float32), cv2.CV_32F, 1, 0, ksize=3) / 8
+    gy = cv2.Sobel(g.astype(np.float32), cv2.CV_32F, 0, 1, ksize=3) / 8
+    mag = np.hypot(gx, gy)
+    mid = (g > 0.35) & (g < 0.65) & (mag > 1e-3)
+    return float(np.median(1.0 / mag[mid])) if mid.sum() > 20 else 1.0
+
+def check_image(path):
+    """returns (verdict, problems, facts) for one image; verdict is GOOD, OK (usable, could be better) or REDO"""
+    redo, better, facts = [], [], {}
+    name = os.path.basename(path)
+    if not os.path.exists(path):
+        return 'REDO', ['the file does not exist (pasted chat images often have no file: save them into a folder)'], facts
+    try:
+        g = load_gray(path)
+    except Exception as e:
+        return 'REDO', ['cannot open it (%s). Send it as PNG' % str(e)[:80]], facts
+    H, W = g.shape
+    lo, hi = np.percentile(g, 2), np.percentile(g, 99.5)
+    facts['contrast'] = round(float(hi - lo), 2)
+    if hi - lo < 0.45:
+        return 'REDO', ['the text is too close to the background colour: use plain dark text on light, or light on dark'], facts
+    lab, st, keep, cut = components(g)
+    if not keep:
+        return 'REDO', redo + ['no letters found: is it blank, or is the text the same colour as the background?'], facts
+    lines = text_lines(g, keep, st)
+    facts['lines'] = len(lines)
+    if len(lines) > 1:
+        redo.append('%d lines of text: crop it so each image is ONE line' % len(lines))
+    hts = sorted(st[k][3] for k in keep)
+    text_h = hts[int(0.9 * (len(hts) - 1))]
+    facts['letter_px'] = int(text_h)
+    if text_h < 50:
+        redo.append('letters are only about %d px tall: zoom in (Cmd/Ctrl +) and screenshot again, aim for 150 px+' % text_h)
+    elif text_h < 120:
+        better.append('letters are about %d px tall; 150 px or more traces cleaner' % text_h)
+    # background noise: lots of small specks besides the letters, or a textured background
+    specks = sum(1 for i in range(1, st.shape[0]) if 4 < st[i][4] <= max(12, (0.02 * H) ** 2))
+    ink = cv2.dilate((g > 0.25).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    bg_noise = float(g[~ink].std()) if (~ink).sum() > 100 else 0.0
+    facts['background_noise'] = round(bg_noise, 3)
+    if bg_noise > 0.06 or specks > 3 * len(keep) + 10:
+        return 'REDO', redo + ['the background is busy (a photo, gradient or texture): it needs a plain flat background'], facts
+    ew = edge_width(g)
+    facts['edge_px'] = round(ew, 2)
+    if text_h >= 50 and ew / text_h > 0.045:
+        redo.append('the letters are blurry (probably zoomed or resized after the screenshot): take a fresh screenshot at a bigger size')
+    elif text_h >= 50 and ew / text_h > 0.025:
+        better.append('the edges are a little soft; a sharper screenshot will match better')
+    if path.lower().endswith(('.jpg', '.jpeg')):
+        better.append('JPEG blurs letter edges; PNG is better if they can')
+    if cut:
+        better.append('%d shape(s) cut off at the edge will be ignored' % len(cut))
+    # tilt: tops of tall shapes in one line should be level
+    # tilt: the baseline is the line that the most shape bottoms sit on (marks that hang below or float above
+    # it, like g y , ( and accents, can't drag it); judged only when the line is long enough to tell
+    pts = np.array([[st[k][0] + st[k][2] / 2, st[k][1] + st[k][3]] for k in keep], float)
+    if len(lines) == 1 and len(pts) >= 6:
+        tol, span = max(2.0, 0.04 * text_h), pts[:, 0].max() - pts[:, 0].min()
+        best = None
+        for i in range(len(pts)):
+            for j in range(i + 1, len(pts)):
+                dx = pts[j, 0] - pts[i, 0]
+                if abs(dx) < 0.3 * span: continue
+                m = (pts[j, 1] - pts[i, 1]) / dx
+                inl = np.abs(pts[:, 1] - (pts[i, 1] + m * (pts[:, 0] - pts[i, 0]))) <= tol
+                if best is None or inl.sum() > best.sum(): best = inl
+        if best is not None and best.sum() >= max(4, 0.4 * len(pts)):
+            slope = np.polyfit(pts[best, 0], pts[best, 1], 1)[0]
+            facts['tilt_deg'] = round(float(np.degrees(np.arctan(slope))), 2)
+            if abs(slope) > 0.02:
+                redo.append('the text looks tilted (%.1f degrees): screenshot it straight, not a photo of a screen' % np.degrees(np.arctan(slope)))
+    facts['shapes'] = len(keep)
+    verdict = 'REDO' if redo else ('OK' if better else 'GOOD')
+    return verdict, redo + better, facts
+
+def check(paths, cfg=None):
+    """check screenshots before cloning: each image's quality, then (with a config) whether the set covers the font"""
+    if cfg:
+        items = [(im['path'], im.get('text')) for im in cfg['images']]
+    else:
+        items = []
+        for p in paths:
+            if os.path.isdir(p):
+                items += [(os.path.join(p, f), None) for f in sorted(os.listdir(p)) if f.lower().endswith(IMG_EXT)]
+            else:
+                items.append((p, None))
+    if not items:
+        sys.exit('no images found')
+    bad = False
+    # REDO = ask for a new screenshot; FIX = the image is fine but config.json's text or groups need correcting
+    for i, (path, text) in enumerate(items, 1):
+        verdict, probs, facts = check_image(path)
+        if verdict != 'REDO' and text is not None:
+            g = load_gray(path); lab, st, keep, cut = components(g)
+            chars = [c for c in text if c != ' ']
+            grps, notes = assign(lab, st, keep, chars, None)
+            if grps is not None and notes:      # notes = it had to merge or split shapes by guesswork
+                probs.append('some shapes were merged or split by guesswork (%s): make sure the text is typed exactly '
+                             'as shown, then check glyph-sheet.png after capture' % '; '.join(notes))
+            if grps is None:
+                verdict = 'FIX'
+                probs.append('the shapes do not match the text "%s" (%s): check the text is typed exactly as shown, '
+                             'or add "groups"' % (text, notes))
+                bad = True
+        bad |= verdict in ('REDO', 'FIX')
+        print('%d. %s  %s  (%s)' % (i, os.path.basename(path), verdict,
+                                     ', '.join('%s %s' % kv for kv in facts.items())))
+        for pr in probs:
+            print('     - ' + pr)
+    lonely = []
+    if cfg:
+        have = set(''.join(im['text'] for im in cfg['images']))
+        missing = sorted(NEEDED - have)
+        print()
+        if missing:
+            print('MISSING CHARACTERS (ask for an image with these): ' + ''.join(missing))
+        lonely = [os.path.basename(im['path']) for im in cfg['images']
+                  if not any(c.isalpha() for c in im['text']) and im['text'].strip()]
+        if lonely:
+            print('SIZE GUESSED: no letters in %s, so the size of the numbers or punctuation there has to be guessed (that '
+                  'can be 40%%+ off). Ask for the same line with 2 or 3 capital letters in it, e.g. "H 0123456789 H".'
+                  % ', '.join(lonely))
+        caps_lower = any(any(c.isupper() for c in im['text']) and any(c.islower() for c in im['text']) for im in cfg['images'])
+        if not caps_lower and any(c.islower() for c in have) and any(c.isupper() for c in have):
+            print('MISSING: one image with capitals and lowercase together (e.g. "Hamburg Quiz 2024"), so the lowercase '
+                  'size is measured, not guessed')
+        if not any(' ' in im['text'].strip() for im in cfg['images']):
+            print('MISSING: a few words with spaces between them, so the word space is measured, not guessed')
+    print()
+    incomplete = bool(cfg) and (bool(NEEDED - set(''.join(im['text'] for im in cfg['images']))) or bool(lonely))
+    if bad:
+        print('NOT READY: ask for new versions of the REDO images (say exactly what to change, from the lines above); '
+              'correct config.json for FIX images yourself.')
+        sys.exit(7)
+    if incomplete:
+        print('GOOD IMAGES, INCOMPLETE SET: every image is usable, but see MISSING / SIZE GUESSED above. Ask for those, '
+              'or confirm they want to go ahead with what is here.')
+        sys.exit(8)
+    print('READY: these images are good enough to clone from.')
+
 def main():
     ap = argparse.ArgumentParser(); sub = ap.add_subparsers(dest='cmd', required=True)
     c = sub.add_parser('capture'); c.add_argument('config'); c.add_argument('--out', required=True)
     l = sub.add_parser('components'); l.add_argument('config')
+    k = sub.add_parser('check'); k.add_argument('inputs', nargs='+', help='image files, a folder of images, or config.json')
     o = sub.add_parser('overlay'); o.add_argument('capture'); o.add_argument('font'); o.add_argument('--out', required=True)
     a = ap.parse_args()
     if a.cmd == 'capture': capture(read_json(a.config), a.out)
     elif a.cmd == 'components': list_components(read_json(a.config))
+    elif a.cmd == 'check':
+        if len(a.inputs) == 1 and a.inputs[0].lower().endswith('.json'): check([], read_json(a.inputs[0]))
+        else: check(a.inputs)
     else: overlay(a.capture, a.font, a.out)
 
 if __name__ == '__main__':

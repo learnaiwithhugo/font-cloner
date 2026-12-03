@@ -12,7 +12,7 @@ Never saves the font file itself."""
 import argparse, base64, io, os, sys
 import numpy as np
 from PIL import Image
-from browser import open_page, UA
+from browser import as_url, open_page, UA, SiteBlocked, switch_to_screenshots
 from common import UPM, charset, char_file, write_json
 
 FACE_JS = r"""async ({family, weight, style, chars, em}) => {
@@ -214,7 +214,7 @@ def main():
     ap.add_argument('--out', required=True); ap.add_argument('--mode', default='auto', choices=['auto', 'canvas', 'dom'])
     ap.add_argument('--em', type=int, default=1000); ap.add_argument('--allow-synthetic', action='store_true')
     ap.add_argument('--size', type=float, help='css px size whose design to capture (fonts with optical sizing)')
-    a = ap.parse_args()
+    a = ap.parse_args(); a.url = as_url(a.url)
     chars = charset(a.chars)
     os.makedirs(os.path.join(a.out, 'glyphs'), exist_ok=True)
     args = dict(family=a.family, weight=a.weight, style=a.style, chars=chars, em=a.em)
@@ -251,8 +251,9 @@ def main():
         present, metrics, kern, lig = res['present'], res['metrics'], res['kern'], res['lig']
         n_present = sum(1 for ch in chars if present.get(ch))
         if n_present < 0.5 * len(chars):
-            sys.exit('STOP: only %d of %d characters rendered in "%s". The font probably never loaded on this page, or the '
-                     'family name is wrong (use the exact name find_fonts printed).' % (n_present, len(chars), a.family))
+            print('only %d of %d characters rendered in "%s".' % (n_present, len(chars), a.family))
+            switch_to_screenshots('the font never loaded in the automated browser (or the family name is wrong: '
+                                  'use the exact name find_fonts printed, and try that once before switching)')
         if mode == 'canvas':
             glyph_meta = {}
             for g in res['glyphs']:
@@ -290,4 +291,7 @@ def main():
               '(e.g. the body text size find_fonts reported).' % (abs(drift) * 100, 'wider' if drift > 0 else 'narrower'))
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except SiteBlocked as e:
+        switch_to_screenshots(str(e))

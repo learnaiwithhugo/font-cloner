@@ -7,7 +7,7 @@ which elements use it, sample text, and where the font files come from) plus one
 in use so you can show the person which is which. Never saves font files."""
 import argparse, os, re, json
 from collections import defaultdict
-from browser import open_page
+from browser import as_url, open_page, SiteBlocked, switch_to_screenshots
 from common import write_json, slug
 
 JS = r"""() => {
@@ -81,7 +81,7 @@ def guess_source(files):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('url'); ap.add_argument('--out', required=True)
-    a = ap.parse_args()
+    a = ap.parse_args(); a.url = as_url(a.url)
     os.makedirs(a.out, exist_ok=True)
     with open_page(a.url) as page:
         info = page.evaluate(JS)
@@ -132,6 +132,15 @@ def main():
     lines += ['', 'Font files come from: ' + ', '.join('%s (%d)' % kv for kv in report['font_files_hosts'].items())]
     open(os.path.join(a.out, 'fonts.md'), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
     print('\n'.join(lines))
+    if not fams:
+        switch_to_screenshots('the page loaded but shows no readable text (it may be all images, a video, a canvas, '
+                              'or a page that needs a login)')
+    if not any(f['web'] for f in fams):
+        print('\nNOTE: this page only uses fonts already on the computer (system fonts), no web fonts. If the font they '
+              'mean isn\'t one of these, it is drawn inside an image, logo or video: ask for screenshots.')
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except SiteBlocked as e:
+        switch_to_screenshots(str(e))

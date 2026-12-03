@@ -151,6 +151,9 @@ def main():
             ', %g px with its optical size pinned' % meta['size'] if meta.get('size') else '', b['ink_match'], b['error_pct_of_ink']))
     elif b:
         lines.append('- Browser check could not run: %s' % b['error'])
+    if g['median'] > 1.0 or (b and 'ink_match' in b and b['ink_match'] < 95):
+        lines.append('- **LOW MATCH:** this clone is not close enough to deliver as a match. Say so plainly and '
+                     'find the cause (references/lessons.md) before calling it done.')
     lines.append('- **Font sanitizer (OTS)**: ' + ', '.join('%s %s' % kv for kv in o.items()))
     open(os.path.join(a.out, 'verify.md'), 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
     print('\n'.join(lines))

@@ -20,11 +20,11 @@ jobs:
       - name: Install
         run: python scripts/install.py || { python -m pip --version; ~/.font-cloner/venv/bin/python -m playwright install-deps chromium 2>/dev/null || sudo ~/.font-cloner/venv/bin/python -m playwright install-deps chromium; python scripts/install.py; }
       - name: Find the font
-        run: python scripts/fontcloner.py find_fonts "file://$PWD/tests/page.html" --out out/find
+        run: python scripts/fontcloner.py find_fonts tests/page.html --out out/find
       - name: Get the real Lora to compare against
         run: python scripts/fontcloner.py check_free "Lora" --download out/real
       - name: Clone Regular and Italic
-        run: python scripts/fontcloner.py clone "file://$PWD/tests/page.html" --family "Lora" --name "Test Serif" --out out/clone --weights 400 --styles normal,italic
+        run: python scripts/fontcloner.py clone tests/page.html --family "Lora" --name "Test Serif" --out out/clone --weights 400 --styles normal,italic
       - name: Compare with the real file
         run: python scripts/fontcloner.py compare_fonts out/clone/fonts/TestSerif-Regular.otf "out/real/Lora[wght].ttf"
       - name: Blind sheets and type tester

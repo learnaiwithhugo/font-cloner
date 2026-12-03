@@ -39,6 +39,27 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/install.py"   # Windows: py -3 ...; run in 
 
 **Always prefer a website.** Screenshots are the fallback.
 
+## Never fail quietly
+
+The website route can't work on every site: some block automated browsers, some draw their text inside images, and some fonts never load outside a real browser. When that happens, the person should hear it straight away and be asked for screenshots, never left with silence, a half-finished clone or a vague error.
+
+**Switch to screenshots when:**
+- any command prints `SWITCH TO SCREENSHOTS:` (exit code 6). That covers a site that won't load, an error status like 403, a bot check page, a page with no readable text, and a font that never loads.
+- find_fonts prints the NOTE about system fonts and the font they mean isn't in its list (it's inside an image, logo or video).
+- the same step fails twice for any other reason you can't fix.
+
+Never work around a block (fake logins, other browsers, downloading the font file). Say in one line what happened, in plain words, then ask:
+
+> "That site won't let me read its font automatically ([the reason, in plain words]). No problem, I can clone it from screenshots instead. Can you send me a few?
+> - One line of text per screenshot, as big as you can get it (zoom the page in first)
+> - Plain background, no photos behind the text
+> - Between them: every capital, every lowercase letter, the numbers and any punctuation you need
+> - One line with capitals and lowercase together, like "Hamburg Quiz"
+> - Put the numbers and punctuation on a line with 2 or 3 capital letters, like "H 0123456789 H"
+> - Save them as PNG files in a folder and send me the folder"
+
+Then go to "Fallback: screenshots / images only" below. Never skip its checks.
+
 ## The flow
 
 Talk in plain chat and keep each step short. Ask questions as plain text in your message rather than a popup question tool, unless the person prefers the popups.
@@ -127,7 +148,7 @@ Steps, if one needs running alone:
    - `browser-side-by-side.png`: original vs clone, same text, same browser.
    - `glyphs-weakest.png`: the 12 least-matched characters, as capture | clone | difference.
 
-   Healthy numbers are a glyph median under 0.5%, a browser ink match of 98% or more, and OTS pass. The browser text only uses characters the clone has, so missing characters never skew it.
+   Healthy numbers are a glyph median under 0.5%, a browser ink match of 98% or more, and OTS pass. If verify prints **LOW MATCH**, don't deliver it as a match: say so plainly and find the cause first. The browser text only uses characters the clone has, so missing characters never skew it.
 2. **Blind review** (do it unless they said skip):
 
    ```bash
@@ -159,23 +180,43 @@ Steps, if one needs running alone:
 
 ## Fallback: screenshots / images only
 
-Use this when there's no website, the site blocks headless browsers, or the font only exists in images.
+Use this when there's no website, or the website route said `SWITCH TO SCREENSHOTS`.
 
-1. **Ask for good images:**
+1. **Ask for good images** (the message in "Never fail quietly" covers it):
    - One line of text per image.
    - Light text on dark or dark text on light; a transparent background is fine.
    - As big and sharp as possible: PNG, with capitals at least 150 px tall.
    - The alphabet split across a few images.
    - **One image with capitals and lowercase together** (e.g. "Hamburg Quiz 2024"), so lowercase size is measured instead of estimated.
+   - **Numbers and punctuation on a line with a few capitals** ("H 0123456789 H"). Alone, their size has to be guessed, and it can be 40% or more off.
    - A few words with spaces, so the word space is measured.
 
    Images pasted into chat may not exist as files: ask them to drop the files in a folder and give you the path.
-2. **Write `config.json`** after looking at every image: each image's path and its text in reading order. The format is in references/images-route.md. To see the shapes the script finds:
+2. **Check every image before anything else:**
+
+   ```bash
+   fontcloner images_route check "<their folder>"
+   ```
+
+   Each image comes back GOOD, OK (usable, could be better) or REDO, with the reason: too small, blurry, two lines in one image, a busy background, low contrast, tilted, a missing file. If any image is REDO, stop and ask for a new one, saying exactly what to change in that image ("image 3 is blurry: zoom the page in and screenshot it again"). Don't clone from a REDO image.
+3. **Write `config.json`** after looking at every image: each image's path and its text in reading order. The format is in references/images-route.md. Then check the set as a whole:
+
+   ```bash
+   fontcloner images_route check config.json
+   ```
+
+   | Exit | Means | Do |
+   |---|---|---|
+   | 0, READY | every image is good and the set covers the font | go on |
+   | 7, NOT READY | an image is REDO, or (FIX) its shapes don't match the text you typed | ask for the REDO images again; fix your typed text or `groups` for FIX |
+   | 8, INCOMPLETE | the images are fine but characters are MISSING, or numbers or punctuation have no letters beside them (SIZE GUESSED) | ask for those, or check they're happy to go ahead without them |
+
+   It also says when shapes had to be merged or split by guesswork: check those letters on the glyph sheet. To see the shapes the script finds:
 
    ```bash
    fontcloner images_route components config.json
    ```
-3. **Run it:**
+4. **Run it:**
 
    ```bash
    fontcloner images_route capture config.json --out <work>
@@ -184,8 +225,8 @@ Use this when there's no website, the site blocks headless browsers, or the font
    - It automatically drops shapes cut off by the image edge and tiny specks.
    - It merges dots, colons, detached arms and multi-part marks (`" “ ” « » …`), and splits letters that touch.
    - If it can't match shapes to text, it prints them: add `"groups"` for that image (one list of shape numbers per character; leave a shape out to drop it) and rerun.
-4. **Read `<work>/glyph-sheet.png`. This step is essential.** It shows every captured shape with the character it was assigned to, and it's the only check that catches a wrong assignment, like two letters glued together or a speck taken as a comma. Also read every WARNING. Fix wrong ones with `groups`, and pass on the ones that matter, e.g. "lowercase size is estimated: send one mixed screenshot to fix it".
-5. **Then build and check:**
+5. **Read `<work>/glyph-sheet.png`. This step is essential.** It shows every captured shape with the character it was assigned to, and it's the only check that catches a wrong assignment, like two letters glued together or a speck taken as a comma. Also read every WARNING. Fix wrong ones with `groups`, and pass on the ones that matter, e.g. "lowercase size is estimated: send one mixed screenshot to fix it".
+6. **Then build and check:**
 
    ```bash
    fontcloner trace <work>
