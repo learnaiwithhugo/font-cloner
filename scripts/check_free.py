@@ -95,11 +95,20 @@ def download(m, dest):
                             os.makedirs(os.path.join(dest, 'static'), exist_ok=True)
                             p = os.path.join(dest, 'static', g['name']); open(p, 'wb').write(get(g['download_url'], binary=True)); saved.append(p)
             break
-    if not saved:   # Fontsource zip (also the fallback for Google)
-        z = zipfile.ZipFile(io.BytesIO(get('https://r2.fontsource.org/fonts/%s@latest/download.zip' % m['id'], binary=True)))
-        for n in z.namelist():
-            if re.search(r'\.(ttf|otf|woff2)$', n, re.I) or n.upper().startswith('LICENSE'):
-                p = os.path.join(dest, n.replace('/', '_')); open(p, 'wb').write(z.read(n)); saved.append(p)
+    if not saved:   # Fontsource (also the fallback for Google when GitHub refuses): one file per weight and style
+        info = get('https://api.fontsource.org/v1/fonts/%s' % m['id'])
+        subset = 'latin' if 'latin' in info['subsets'] else info.get('defSubset') or info['subsets'][0]
+        name = re.sub(r'[^A-Za-z0-9]', '', m['family'])
+        for w, styles in sorted(info['variants'].items(), key=lambda kv: int(kv[0])):
+            for st, subs in styles.items():
+                urls = subs.get(subset, {}).get('url', {})
+                for ext in ('ttf', 'woff2'):
+                    if ext in urls:
+                        p = os.path.join(dest, '%s-%s-%s.%s' % (name, w, st, ext))
+                        open(p, 'wb').write(get(urls[ext], binary=True)); saved.append(p)
+        if saved:
+            print('Fontsource splits fonts by language; these are the %s files (%s). For the official file with every '
+                  'language, try again later.' % (subset, 'English and most Western European text' if subset == 'latin' else subset))
     return saved
 
 def main():

@@ -26,7 +26,9 @@ jobs:
       - name: Clone Regular and Italic
         run: python scripts/fontcloner.py clone tests/page.html --family "Lora" --name "Test Serif" --out out/clone --weights 400 --styles normal,italic
       - name: Compare with the real file
-        run: python scripts/fontcloner.py compare_fonts out/clone/fonts/TestSerif-Regular.otf "out/real/Lora[wght].ttf"
+        run: |
+          REAL=$(ls "out/real/Lora[wght].ttf" out/real/Lora-400-normal.ttf 2>/dev/null | head -1)
+          python scripts/fontcloner.py compare_fonts out/clone/fonts/TestSerif-Regular.otf "$REAL"
       - name: Blind sheets and type tester
         run: |
           python scripts/fontcloner.py blind_sheets out/clone/work/Regular out/clone/fonts/TestSerif-Regular.otf --out out/blind --key out/blind-key.json
