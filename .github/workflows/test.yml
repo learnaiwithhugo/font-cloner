@@ -1,0 +1,38 @@
+# Proves the skill installs and clones on Windows, macOS and Linux: clones Lora (a free font) from a test page
+# and checks the clone against the real file.
+name: test
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  clone:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install
+        run: python scripts/install.py || { python -m pip --version; ~/.font-cloner/venv/bin/python -m playwright install-deps chromium 2>/dev/null || sudo ~/.font-cloner/venv/bin/python -m playwright install-deps chromium; python scripts/install.py; }
+      - name: Find the font
+        run: python scripts/fontcloner.py find_fonts "file://$PWD/tests/page.html" --out out/find
+      - name: Get the real Lora to compare against
+        run: python scripts/fontcloner.py check_free "Lora" --download out/real
+      - name: Clone Regular and Italic
+        run: python scripts/fontcloner.py clone "file://$PWD/tests/page.html" --family "Lora" --name "Test Serif" --out out/clone --weights 400 --styles normal,italic
+      - name: Compare with the real file
+        run: python scripts/fontcloner.py compare_fonts out/clone/fonts/TestSerif-Regular.otf "out/real/Lora[wght].ttf"
+      - name: Blind sheets and type tester
+        run: |
+          python scripts/fontcloner.py blind_sheets out/clone/work/Regular out/clone/fonts/TestSerif-Regular.otf --out out/blind --key out/blind-key.json
+          test -f out/clone/specimen.html
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.os }}
+          path: out/clone/proof
