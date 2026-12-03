@@ -42,7 +42,12 @@ def trace_native(bit, alphamax, opttol, turd):
 
 def trace_python(bit, alphamax, opttol, turd):
     import potrace
-    path = potrace.Bitmap(bit).trace(turdsize=turd, alphamax=alphamax, opticurve=True, opttolerance=opttol)
+    try:
+        path = potrace.Bitmap(bit).trace(turdsize=turd, alphamax=alphamax, opticurve=True, opttolerance=opttol)
+    except (ValueError, ZeroDivisionError):
+        # the pure-Python potrace has a maths bug in its curve-joining step on some shapes (C potrace doesn't);
+        # tracing without that step gives the same outline with a few more points
+        path = potrace.Bitmap(bit).trace(turdsize=turd, alphamax=alphamax, opticurve=False, opttolerance=opttol)
     ops = []
     for curve in path:
         sp = curve.start_point; ops.append(('moveTo', [(sp.x, sp.y)]))

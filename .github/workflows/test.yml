@@ -27,7 +27,7 @@ jobs:
         run: python scripts/fontcloner.py clone tests/page.html --family "Lora" --name "Test Serif" --out out/clone --weights 400 --styles normal,italic
       - name: Compare with the real file
         run: |
-          REAL=$(ls "out/real/Lora[wght].ttf" out/real/Lora-400-normal.ttf 2>/dev/null | head -1)
+          REAL=$(python -c "import glob; print((glob.glob('out/real/Lora[[]wght[]].ttf') + glob.glob('out/real/Lora-400-normal.ttf'))[0])")
           python scripts/fontcloner.py compare_fonts out/clone/fonts/TestSerif-Regular.otf "$REAL"
       - name: Blind sheets and type tester
         run: |
