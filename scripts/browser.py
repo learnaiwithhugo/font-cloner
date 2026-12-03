@@ -32,7 +32,8 @@ def as_url(url):
 def open_page(url, width=1440, height=900, scale=1):
     url = as_url(url)
     with sync_playwright() as p:
-        b = p.chromium.launch(headless=True)
+        # Linux Chrome snaps hinted fonts to whole pixels (Mac and Windows don't): off, so every system draws letters the same
+        b = p.chromium.launch(headless=True, args=['--font-render-hinting=none'])
         ctx = b.new_context(viewport={'width': width, 'height': height}, device_scale_factor=scale, user_agent=UA)
         page = ctx.new_page()
         page.font_urls = []          # every font file and font stylesheet the page fetches (for identification only)
